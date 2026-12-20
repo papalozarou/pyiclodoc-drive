@@ -14,6 +14,7 @@ import threading
 import time
 
 from pyicloud import PyiCloudService
+from pyicloud.exceptions import PyiCloudTrustedDeviceChallengeRequiredException
 
 from app.config import AppConfig
 from app.logger import log_line
@@ -682,6 +683,22 @@ class ICloudDriveClient:
     # This function starts an iCloud authentication attempt.
     #
     # Returns: Tuple "(is_authenticated, details_message)".
+    #
+    # N.B.
+    # When Apple requires 2FA, the delivery route pyicloud chose for the code
+    # is logged at debug level as "iCloud 2FA delivery route: method=...".
+    # The value is one of "trusted_device", "sms", "security_key", or
+    # "unknown", read from pyicloud's public "two_factor_delivery_method"
+    # property. That property only reads challenge data pyicloud already
+    # holds, so it makes no network call.
+    #
+    # pyicloud 2.6.x sent a trusted-device code and an SMS code for every
+    # challenge, but only checked codes against the trusted-device endpoint,
+    # so SMS codes were always rejected. pyicloud 2.7.0 sends one code by one
+    # route and validates against that route. The log line lets an operator
+    # confirm which route was used when a code arrives.
+    #
+    # - https://github.com/timlaing/pyicloud
     # --------------------------------------------------------------------------
     def start_authentication(self) -> tuple[bool, str]:
         self.prepare_compat_paths()
@@ -697,6 +714,12 @@ class ICloudDriveClient:
         )
 
         if REQUIRES_2FA:
+            DELIVERY_METHOD = getattr(
+                self.api,
+                "two_factor_delivery_method",
+                "unknown",
+            )
+            self._log_debug(f"iCloud 2FA delivery route: method={DELIVERY_METHOD}.")
             self._log_debug("iCloud authentication blocked: reason=requires_2fa.")
             return False, "Two-factor code is required."
 
@@ -714,6 +737,18 @@ class ICloudDriveClient:
     # 1. "CODE" is the MFA code to validate.
     #
     # Returns: Tuple "(is_authenticated, details_message)".
+    #
+    # N.B.
+    # pyicloud 2026.12.0 made a trusted-device bridge challenge single-use: a
+    # rejected code, a consumed challenge, or an ambiguous transport failure
+    # now makes "validate_2fa_code" raise
+    # "PyiCloudTrustedDeviceChallengeRequiredException" instead of returning
+    # "False". This is the normal response to a wrong trusted-device code, so
+    # it is caught and folded into the same rejected-code result this
+    # function already returns for the SMS/legacy "False" path, rather than
+    # being left to propagate and crash the worker.
+    #
+    # - https://github.com/timlaing/pyicloud
     # --------------------------------------------------------------------------
     def complete_authentication(self, CODE: str) -> tuple[bool, str]:
         if self.api is None:
@@ -731,7 +766,14 @@ class ICloudDriveClient:
             return True, "Authenticated successfully."
 
         self._log_debug("iCloud MFA validation started: code_present=True.")
-        IS_VALID = self.api.validate_2fa_code(CODE)
+        try:
+            IS_VALID = self.api.validate_2fa_code(CODE)
+        except PyiCloudTrustedDeviceChallengeRequiredException:
+            self._log_debug(
+                "iCloud MFA validation failed: "
+                "reason=apple_rejected_code, challenge_retired=True."
+            )
+            return False, "Two-factor code was rejected by Apple; request a new code."
 
         if not IS_VALID:
             self._log_debug("iCloud MFA validation failed: reason=apple_rejected_code.")
