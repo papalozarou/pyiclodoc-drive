@@ -77,6 +77,27 @@ def response_is_ok(RESPONSE: Any) -> bool:
 
 
 # ------------------------------------------------------------------------------
+# This function redacts a bot token from exception text before logging.
+#
+# 1. "TOKEN" is the bot token to redact.
+# 2. "TEXT" is exception text that may embed the token in a request URL.
+#
+# Returns: "TEXT" with every occurrence of "TOKEN" replaced by a placeholder.
+#
+# N.B.
+# "requests.RequestException" often stringifies to include the failed
+# request's full URL, and Telegram endpoint URLs embed the bot token
+# directly, so this must run before any exception text is logged or
+# returned to a caller.
+# ------------------------------------------------------------------------------
+def redact_token(TOKEN: str, TEXT: str) -> str:
+    if not TOKEN:
+        return TEXT
+
+    return TEXT.replace(TOKEN, "<redacted-bot-token>")
+
+
+# ------------------------------------------------------------------------------
 # This function extracts a Telegram API failure description from a response.
 #
 # 1. "RESPONSE" is the HTTP response returned by the Bot API call.
@@ -142,9 +163,9 @@ def send_message_result(
     except requests.RequestException as ERROR:
         return SendMessageResult(
             success=False,
-            failure_detail=(
-                "Telegram request failed: "
-                f"{type(ERROR).__name__}: {ERROR}"
+            failure_detail=redact_token(
+                CONFIG.bot_token,
+                f"Telegram request failed: {type(ERROR).__name__}: {ERROR}",
             ),
         )
 

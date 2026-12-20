@@ -19,6 +19,7 @@ from app.telegram_bot import (
     TelegramConfig,
     get_endpoint,
     parse_command,
+    redact_token,
     response_is_ok,
     send_message_result,
 )
@@ -250,6 +251,48 @@ class TestTelegramApiHelpers(unittest.TestCase):
         self.assertFalse(RESULT.disabled)
         self.assertIn("Telegram request failed", RESULT.failure_detail)
         self.assertIn("boom", RESULT.failure_detail)
+
+# --------------------------------------------------------------------------
+# "requests.RequestException" commonly stringifies to include the failed
+# request's full URL, and Telegram endpoint URLs embed the bot token
+# directly. This regression test covers that behaviour boundary, so a
+# transport failure during "send_message_result" cannot leak the bot
+# token into "failure_detail", which worker logging writes verbatim.
+# --------------------------------------------------------------------------
+    def test_send_message_result_redacts_token_from_request_exception(
+        self,
+    ) -> None:
+        TOKEN = "123456:real-bot-token"
+        CONFIG = TelegramConfig(TOKEN, "12345")
+        URL = get_endpoint(TOKEN, "sendMessage")
+
+        with patch(
+            "app.telegram_bot.requests.post",
+            side_effect=telegram_bot.requests.RequestException(
+                f"SSLError fetching {URL}"
+            ),
+        ):
+            RESULT = send_message_result(CONFIG, "hello")
+
+        self.assertFalse(RESULT.success)
+        self.assertNotIn(TOKEN, RESULT.failure_detail)
+        self.assertIn("<redacted-bot-token>", RESULT.failure_detail)
+
+# --------------------------------------------------------------------------
+# This test confirms redact_token replaces every occurrence of the token.
+# --------------------------------------------------------------------------
+    def test_redact_token_removes_token_from_text(self) -> None:
+        RESULT = redact_token("secret", "a secret and another secret")
+        self.assertNotIn("secret", RESULT)
+        self.assertEqual(RESULT.count("<redacted-bot-token>"), 2)
+
+# --------------------------------------------------------------------------
+# This test confirms redact_token is a no-op when no token is configured,
+# so it never raises on an empty replacement target.
+# --------------------------------------------------------------------------
+    def test_redact_token_handles_empty_token(self) -> None:
+        RESULT = redact_token("", "unchanged text")
+        self.assertEqual(RESULT, "unchanged text")
 
 # --------------------------------------------------------------------------
 # This test confirms fetch_updates returns empty when token is missing.
