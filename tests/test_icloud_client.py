@@ -15,6 +15,8 @@ from tests._stubs import install_dependency_stubs
 
 install_dependency_stubs()
 
+from pyicloud.exceptions import PyiCloudTrustedDeviceChallengeRequiredException
+
 from app.config import AppConfig
 from app.icloud_client import (
     DIR_RETRY_ATTEMPTS,
@@ -376,6 +378,36 @@ class TestICloudClientAuth(unittest.TestCase):
                 ),
             )
             API.trust_session.assert_called_once()
+
+    # --------------------------------------------------------------------------
+    # pyicloud 2026.12.0 retires a trusted-device bridge challenge on a
+    # rejected code and raises
+    # "PyiCloudTrustedDeviceChallengeRequiredException" from
+    # "validate_2fa_code" instead of returning "False". This regression test
+    # covers the behaviour boundary from "complete_authentication" down to
+    # that exception, so a rejected trusted-device code still returns the
+    # existing rejected-code result instead of propagating uncaught.
+    #
+    # - https://github.com/timlaing/pyicloud
+    # --------------------------------------------------------------------------
+    def test_complete_authentication_handles_retired_bridge_challenge(self) -> None:
+        with tempfile.TemporaryDirectory() as TMPDIR:
+            CONFIG = build_config_for_icloud(TMPDIR)
+            CLIENT = ICloudDriveClient(CONFIG)
+
+            API = Mock()
+            API.requires_2fa = True
+            API.validate_2fa_code.side_effect = (
+                PyiCloudTrustedDeviceChallengeRequiredException(
+                    "Code verification failed; request a new verification code"
+                )
+            )
+            CLIENT.api = API
+
+            IS_AUTHENTICATED, DETAILS = CLIENT.complete_authentication("123456")
+
+            self.assertFalse(IS_AUTHENTICATED)
+            self.assertIn("Two-factor code was rejected by Apple", DETAILS)
 
 
 # ------------------------------------------------------------------------------

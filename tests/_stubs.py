@@ -58,6 +58,22 @@ def install_dependency_stubs() -> None:
         PYICLOUD_MODULE.PyiCloudService = PyiCloudService
         sys.modules["pyicloud"] = PYICLOUD_MODULE
 
+# ----------------------------------------------------------------------
+# This pyicloud.exceptions stub provides the exception types imported
+# directly by project code, so those imports resolve without pulling in
+# the real pyicloud package.
+# ----------------------------------------------------------------------
+        EXCEPTIONS_MODULE = types.ModuleType("pyicloud.exceptions")
+
+        class PyiCloudTrustedDeviceChallengeRequiredException(Exception):
+            pass
+
+        EXCEPTIONS_MODULE.PyiCloudTrustedDeviceChallengeRequiredException = (
+            PyiCloudTrustedDeviceChallengeRequiredException
+        )
+        PYICLOUD_MODULE.exceptions = EXCEPTIONS_MODULE
+        sys.modules["pyicloud.exceptions"] = EXCEPTIONS_MODULE
+
     if "dateutil" not in sys.modules:
         DATEUTIL_MODULE = types.ModuleType("dateutil")
         PARSER_MODULE = types.ModuleType("dateutil.parser")
